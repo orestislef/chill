@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chill - ASMR Bouncing Ball</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            overflow: hidden;
+            background: #000;
+            font-family: Arial, sans-serif;
+        }
+        canvas { display: block; }
+        .score-display {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            color: white;
+            font-size: 16px;
+            font-weight: 300;
+            z-index: 100;
+            opacity: 0.8;
+        }
+        .combo-display {
+            position: absolute;
+            top: 15px;
+            right: 15px;
+            color: #FFD700;
+            font-size: 16px;
+            font-weight: 300;
+            z-index: 100;
+        }
+        .objective {
+            position: absolute;
+            bottom: 15px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255,255,255,0.6);
+            font-size: 11px;
+            z-index: 100;
+            text-align: center;
+        }
+
+        .level-display {
+            position: absolute;
+            top: 15px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255,255,255,0.7);
+            font-size: 14px;
+            font-weight: 300;
+            z-index: 100;
+        }
+
+        @media (min-width: 768px) {
+            .level-display { font-size: 16px; top: 20px; }
+        }
+
+        .achievement {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 48px;
+            font-weight: bold;
+            color: white;
+            text-shadow: 0 0 20px currentColor, 0 0 40px currentColor;
+            z-index: 200;
+            pointer-events: none;
+            animation: achievementPop 1.5s ease-out forwards;
+        }
+
+        @keyframes achievementPop {
+            0% {
+                opacity: 0;
+                transform: translate(-50%, -50%) scale(0.5);
+            }
+            30% {
+                opacity: 1;
+                transform: translate(-50%, -50%) scale(1.2);
+            }
+            60% {
+                opacity: 1;
+                transform: translate(-50%, -50%) scale(1);
+            }
+            100% {
+                opacity: 0;
+                transform: translate(-50%, -80%) scale(0.8);
+            }
+        }
+
+        .milestone {
+            position: absolute;
+            top: 40%;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 36px;
+            font-weight: bold;
+            color: #FFD700;
+            text-shadow: 0 0 30px #FFD700;
+            z-index: 200;
+            pointer-events: none;
+            animation: milestonePulse 2s ease-out forwards;
+        }
+
+        @keyframes milestonePulse {
+            0% {
+                opacity: 0;
+                transform: translateX(-50%) scale(0);
+            }
+            20% {
+                opacity: 1;
+                transform: translateX(-50%) scale(1.3);
+            }
+            50% {
+                transform: translateX(-50%) scale(1);
+            }
+            100% {
+                opacity: 0;
+                transform: translateX(-50%) scale(1.2);
+            }
+        }
+        .start-btn {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            padding: 20px 40px;
+            font-size: 18px;
+            background: rgba(255, 255, 255, 0.9);
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            z-index: 1000;
+            transition: all 0.3s;
+        }
+        .start-btn:hover {
+            background: white;
+            transform: translate(-50%, -50%) scale(1.05);
+        }
+        .start-btn.hidden { display: none; }
+
+        @media (min-width: 768px) {
+            .score-display { font-size: 18px; top: 20px; left: 20px; }
+            .combo-display { font-size: 18px; top: 20px; right: 20px; }
+            .objective { font-size: 12px; bottom: 20px; }
+        }
+    </style>
+</head>
+<body>
+    <div class="level-display" id="levelDisplay">LEVEL 1</div>
+    <div class="score-display" id="scoreDisplay">0</div>
+    <div class="combo-display" id="comboDisplay"></div>
+    <div class="objective" id="objective">Circles: 4</div>
+    <button class="start-btn" id="startBtn">START</button>
+    <canvas id="canvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const startBtn = document.getElementById('startBtn');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const comboDisplay = document.getElementById('comboDisplay');
+        const objectiveDisplay = document.getElementById('objective');
+        const levelDisplay = document.getElementById('levelDisplay');
+
+        // Canvas setup
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        let audioContext;
+        let isStarted = false;
+        let score = 0;
+        let combo = 0;
+        let lastEscapeTime = 0;
+        let wakeLock = null;
+        let timeScale = 1; // For slow-motion effects
+        let totalCirclesDestroyed = 0;
+        let currentLevel = 1;
+        let screenShake = { x: 0, y: 0, intensity: 0 };
+        let lastMilestone = 0;
+
+        // Particles and ripples
+        let particles = [];
+        let ripples = [];
+
+        // Color palettes for harmony
+        const colorPalettes = [
+            [280, 320, 0, 40, 180],
+            [200, 240, 280, 320, 60],
+            [120, 160, 200, 240, 20],
+            [0, 45, 180, 220, 280]
+        ];
+        let currentPalette = colorPalettes[Math.floor(Math.random() * colorPalettes.length)];
+
+        const center = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+
+        // Musical notes (C major pentatonic)
+        const musicalNotes = [261.63, 293.66, 329.63, 392.00, 440.00, 523.25, 587.33, 659.25];
+        let currentNoteIndex = 0;
+
+        // Circles setup
+        const radii = [0.08, 0.14, 0.20, 0.26, 0.32, 0.38, 0.44];
+        const pointValues = [50, 100, 150, 200, 300, 500, 1000];
+
+        function randomize() {
+            return {
+                rotation: Math.random() * Math.PI * 2,
+                rotationSpeed: (Math.random() * 0.01 + 0.005) * (Math.random() > 0.5 ? 1 : -1),
+                gapStart: Math.random() * Math.PI * 2,
+                gapSize: Math.PI / (2.5 + Math.random() * 1.5)
+            };
+        }
+
+        const allCircles = radii.map((radiusRatio, i) => {
+            const rand = randomize();
+            const isOutermost = i === radii.length - 1;
+            return {
+                radius: Math.min(window.innerWidth, window.innerHeight) * radiusRatio,
+                rotation: rand.rotation,
+                rotationSpeed: rand.rotationSpeed,
+                gapStart: rand.gapStart,
+                gapSize: isOutermost ? 0 : rand.gapSize, // Outer ALWAYS has no gap
+                lineWidth: 4 + Math.floor(i / 2),
+                points: pointValues[i],
+                active: isOutermost ? true : i < 4 // Outer circle ALWAYS active
+            };
+        });
+
+        // Ball setup
+        const initialAngle = Math.random() * Math.PI * 2;
+        const initialSpeed = 3.5 + Math.random(); // Good balance
+        const ball = {
+            x: center.x,
+            y: center.y - allCircles[0].radius / 2,
+            radius: 14,
+            vx: Math.cos(initialAngle) * initialSpeed,
+            vy: Math.sin(initialAngle) * initialSpeed,
+            trail: [],
+            lastEscapedCircle: -1,
+            glowPulse: 0
+        };
+
+        // Initialize audio
+        function initAudio() {
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        }
+
+        // Request wake lock to prevent screen sleep
+        async function requestWakeLock() {
+            try {
+                if ('wakeLock' in navigator) {
+                    wakeLock = await navigator.wakeLock.request('screen');
+                    console.log('Wake Lock active');
+                } else {
+                    // Fallback: create invisible video to prevent sleep
+                    const video = document.createElement('video');
+                    video.setAttribute('muted', '');
+                    video.setAttribute('playsinline', '');
+                    video.style.position = 'absolute';
+                    video.style.opacity = '0';
+                    video.style.pointerEvents = 'none';
+                    video.src = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMQAAAAhmcmVlAAAA6m1kYXQAAAGfAAD//wfKAAAD0gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3//w3RCP/R9f/R9f/R9f/R9f/R9f/R9f/R9f/R9f/R9f/R9f/R9f/R9f/R9f/R9f/R9f/RAAAA';
+                    document.body.appendChild(video);
+                    video.play().catch(() => {});
+                    console.log('Using video fallback for wake lock');
+                }
+            } catch (err) {
+                console.log('Wake Lock error:', err);
+            }
+        }
+
+        // Re-acquire wake lock on visibility change
+        document.addEventListener('visibilitychange', () => {
+            if (wakeLock !== null && document.visibilityState === 'visible') {
+                requestWakeLock();
+            }
+        });
+
+        // Play musical sound with reverb and harmonics
+        function playSound(isEscape = false, intensity = 1) {
+            if (!audioContext) return;
+
+            const now = audioContext.currentTime;
+            const freq = isEscape
+                ? musicalNotes[currentNoteIndex++ % musicalNotes.length]
+                : musicalNotes[Math.floor(Math.random() * musicalNotes.length)];
+
+            // Create reverb-like effect with delay
+            const createTone = (frequency, delay, volume) => {
+                const osc = audioContext.createOscillator();
+                const gain = audioContext.createGain();
+
+                osc.frequency.value = frequency;
+                osc.type = 'sine';
+
+                gain.gain.setValueAtTime(0, now + delay);
+                gain.gain.linearRampToValueAtTime(volume * intensity * 0.12, now + delay + 0.03);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.8);
+
+                osc.connect(gain);
+                gain.connect(audioContext.destination);
+                osc.start(now + delay);
+                osc.stop(now + delay + 0.8);
+            };
+
+            // Fundamental tone
+            createTone(freq, 0, 1);
+            // Perfect fifth (harmonic)
+            createTone(freq * 1.5, 0, 0.3);
+            // Octave
+            createTone(freq * 2, 0, 0.15);
+
+            if (isEscape) {
+                // Echo effect for escapes
+                createTone(freq, 0.08, 0.4);
+                createTone(freq, 0.16, 0.2);
+                createTone(freq * 1.5, 0.12, 0.15);
+            }
+        }
+
+        // HSL to RGB
+        function hslToRgb(h, s, l) {
+            const c = (1 - Math.abs(2 * l - 1)) * s;
+            const x = c * (1 - Math.abs((h / 60) % 2 - 1));
+            const m = l - c / 2;
+            let r, g, b;
+            if (h < 60) { r = c; g = x; b = 0; }
+            else if (h < 120) { r = x; g = c; b = 0; }
+            else if (h < 180) { r = 0; g = c; b = x; }
+            else if (h < 240) { r = 0; g = x; b = c; }
+            else if (h < 300) { r = x; g = 0; b = c; }
+            else { r = c; g = 0; b = x; }
+            return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+        }
+
+        // Create particles - optimized count
+        function createParticles(x, y, hue, count = 25) {
+            const rgb = hslToRgb(hue, 1, 0.6);
+            for (let i = 0; i < count; i++) {
+                const angle = (Math.PI * 2 * i) / count;
+                const speed = 2 + Math.random() * 3;
+                particles.push({
+                    x, y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
+                    life: 1,
+                    decay: 0.02,
+                    size: 3 + Math.random() * 3,
+                    r: rgb[0], g: rgb[1], b: rgb[2]
+                });
+            }
+        }
+
+        // Create ripple - single for performance
+        function createRipple(x, y, hue) {
+            const rgb = hslToRgb(hue, 1, 0.6);
+            ripples.push({
+                x, y,
+                radius: 0,
+                maxRadius: 120,
+                alpha: 0.6,
+                r: rgb[0], g: rgb[1], b: rgb[2],
+                speed: 3
+            });
+        }
+
+        // Show achievement popup
+        function showAchievement(text, color = '#FFD700') {
+            const achievement = document.createElement('div');
+            achievement.className = 'achievement';
+            achievement.textContent = text;
+            achievement.style.color = color;
+            document.body.appendChild(achievement);
+            setTimeout(() => achievement.remove(), 1500);
+        }
+
+        // Show milestone
+        function showMilestone(text) {
+            const milestone = document.createElement('div');
+            milestone.className = 'milestone';
+            milestone.textContent = text;
+            document.body.appendChild(milestone);
+            setTimeout(() => milestone.remove(), 2000);
+        }
+
+        // Trigger screen shake
+        function triggerScreenShake(intensity) {
+            screenShake.intensity = Math.max(screenShake.intensity, intensity);
+        }
+
+        // Check for milestones
+        function checkMilestones() {
+            const milestones = [1000, 2500, 5000, 10000, 25000, 50000, 100000];
+            for (const milestone of milestones) {
+                if (score >= milestone && lastMilestone < milestone) {
+                    lastMilestone = milestone;
+                    showMilestone(`${milestone} POINTS!`);
+                    triggerScreenShake(20);
+
+                    // Change color palette
+                    currentPalette = colorPalettes[Math.floor(Math.random() * colorPalettes.length)];
+
+                    // Massive particle burst
+                    for (let i = 0; i < 100; i++) {
+                        const angle = (Math.PI * 2 * i) / 100;
+                        const speed = 3 + Math.random() * 5;
+                        const hue = (i * 360 / 100) % 360;
+                        const rgb = hslToRgb(hue, 1, 0.6);
+                        particles.push({
+                            x: center.x,
+                            y: center.y,
+                            vx: Math.cos(angle) * speed,
+                            vy: Math.sin(angle) * speed,
+                            life: 1,
+                            decay: 0.015,
+                            size: 4 + Math.random() * 4,
+                            r: rgb[0], g: rgb[1], b: rgb[2]
+                        });
+                    }
+                    return;
+                }
+            }
+        }
+
+        // Check if angle is in gap
+        function isInGap(angle, circle) {
+            const normalizedAngle = ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+            const gapStart = ((circle.rotation + circle.gapStart) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+            const gapEnd = (gapStart + circle.gapSize) % (Math.PI * 2);
+
+            if (gapStart < gapEnd) {
+                return normalizedAngle >= gapStart && normalizedAngle <= gapEnd;
+            } else {
+                return normalizedAngle >= gapStart || normalizedAngle <= gapEnd;
+            }
+        }
+
+        // Update ball
+        function updateBall() {
+            // Speed control - increases with level
+            const levelSpeedMultiplier = 1 + (currentLevel - 1) * 0.15;
+            const minSpeed = 3 * levelSpeedMultiplier;
+            const maxSpeed = 5 * levelSpeedMultiplier;
+
+            const currentSpeed = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
+            if (currentSpeed < minSpeed) {
+                const boost = (minSpeed + 0.5) / currentSpeed;
+                ball.vx *= boost;
+                ball.vy *= boost;
+            } else if (currentSpeed > maxSpeed) {
+                const reduce = (maxSpeed - 0.5) / currentSpeed;
+                ball.vx *= reduce;
+                ball.vy *= reduce;
+            }
+
+            ball.glowPulse += 0.05;
+
+            // Apply time scale for slow-motion effects
+            ball.x += ball.vx * timeScale;
+            ball.y += ball.vy * timeScale;
+
+            const dx = ball.x - center.x;
+            const dy = ball.y - center.y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+            const angle = Math.atan2(dy, dx);
+
+            // Check collisions with each circle
+            for (let index = 0; index < allCircles.length; index++) {
+                const circle = allCircles[index];
+                if (!circle.active) continue;
+
+                // NEVER let ball escape the outermost circle
+                const isOutermostCircle = index === allCircles.length - 1;
+
+                // Check if ball is crossing the circle boundary
+                const isOutside = distance > circle.radius;
+                const prevDx = (ball.x - ball.vx) - center.x;
+                const prevDy = (ball.y - ball.vy) - center.y;
+                const prevDistance = Math.sqrt(prevDx * prevDx + prevDy * prevDy);
+                const wasInside = prevDistance < circle.radius;
+
+                // Ball is crossing from inside to outside
+                if (wasInside && isOutside && Math.abs(distance - circle.radius) < ball.radius * 2) {
+                    // Outer circle has NO gap - always bounce
+                    if (!isOutermostCircle && isInGap(angle, circle)) {
+                        // Escape through gap (only for inner circles)
+                        if (ball.lastEscapedCircle !== index) {
+                            ball.lastEscapedCircle = index;
+
+                            // Update score and combo
+                            const now = Date.now();
+                            if (now - lastEscapeTime < 2000) {
+                                combo++;
+                            } else {
+                                combo = 1;
+                            }
+                            lastEscapeTime = now;
+
+                            const points = circle.points * Math.min(combo, 10);
+                            score += points;
+                            scoreDisplay.textContent = score;
+                            totalCirclesDestroyed++;
+
+                            if (combo > 1) {
+                                comboDisplay.textContent = `×${combo}`;
+                                setTimeout(() => {
+                                    if (Date.now() - lastEscapeTime >= 2000) {
+                                        comboDisplay.textContent = '';
+                                        combo = 0;
+                                    }
+                                }, 2000);
+                            }
+
+                            // Combo achievements
+                            if (combo === 5) {
+                                showAchievement('5x COMBO!', '#FF6B6B');
+                                triggerScreenShake(8);
+                            } else if (combo === 10) {
+                                showAchievement('10x COMBO!', '#FF4757');
+                                triggerScreenShake(12);
+                            } else if (combo === 15) {
+                                showAchievement('MEGA COMBO!', '#FF0000');
+                                triggerScreenShake(15);
+                            }
+
+                            // Check milestones
+                            checkMilestones();
+
+                            playSound(true, 1);
+
+                            // Brief slow-motion effect for satisfying escape
+                            timeScale = 0.3;
+                            setTimeout(() => {
+                                timeScale = 0.5;
+                                setTimeout(() => {
+                                    timeScale = 0.7;
+                                    setTimeout(() => {
+                                        timeScale = 1;
+                                    }, 100);
+                                }, 100);
+                            }, 50);
+
+                            // Visual effects - more particles for higher combos
+                            const hue = currentPalette[index % currentPalette.length];
+                            const particleCount = 30 + Math.min(combo * 5, 50);
+                            createParticles(ball.x, ball.y, hue, particleCount);
+                            createRipple(ball.x, ball.y, hue);
+
+                            // Screen shake based on combo
+                            triggerScreenShake(3 + Math.min(combo, 10));
+
+                            // Destroy circle (but NEVER the outer circle)
+                            setTimeout(() => {
+                                // NEVER destroy the outermost circle
+                                if (index !== allCircles.length - 1) {
+                                    circle.active = false;
+                                }
+
+                                const activeCount = allCircles.filter((c, i) => c.active && i !== allCircles.length - 1).length;
+                                objectiveDisplay.textContent = `Circles: ${activeCount}`;
+
+                                // Respawn if all inner circles destroyed (outer stays active)
+                                if (activeCount === 0) {
+                                    objectiveDisplay.textContent = 'COMPLETE!';
+                                    currentLevel++;
+                                    levelDisplay.textContent = `LEVEL ${currentLevel}`;
+
+                                    // Epic celebration
+                                    showAchievement('LEVEL CLEAR!', '#00FF00');
+                                    triggerScreenShake(25);
+
+                                    // Rainbow explosion
+                                    for (let i = 0; i < 150; i++) {
+                                        const angle = (Math.PI * 2 * i) / 150;
+                                        const speed = 2 + Math.random() * 6;
+                                        const hue = (i * 360 / 150) % 360;
+                                        const rgb = hslToRgb(hue, 1, 0.6);
+                                        particles.push({
+                                            x: center.x,
+                                            y: center.y,
+                                            vx: Math.cos(angle) * speed,
+                                            vy: Math.sin(angle) * speed,
+                                            life: 1,
+                                            decay: 0.012,
+                                            size: 5 + Math.random() * 5,
+                                            r: rgb[0], g: rgb[1], b: rgb[2]
+                                        });
+                                    }
+
+                                    allCircles.forEach((c, i) => {
+                                        // Skip the outer circle - it stays active
+                                        if (i === allCircles.length - 1) return;
+
+                                        setTimeout(() => {
+                                            c.active = true;
+                                            const rand = randomize();
+                                            c.rotation = rand.rotation;
+                                            // Faster rotation speed for higher levels
+                                            c.rotationSpeed = rand.rotationSpeed * (1 + (currentLevel - 1) * 0.2);
+                                            c.gapStart = rand.gapStart;
+                                            c.gapSize = rand.gapSize;
+                                            playSound(true);
+                                            const newCount = allCircles.filter((c, i) => c.active && i !== allCircles.length - 1).length;
+                                            objectiveDisplay.textContent = `Circles: ${newCount}`;
+                                        }, i * 400);
+                                    });
+                                }
+                            }, 500);
+
+                            setTimeout(() => {
+                                ball.lastEscapedCircle = -1;
+                            }, 800);
+                        }
+                    } else {
+                        // Hit the circle, bounce back
+                        ball.lastEscapedCircle = -1;
+
+                        // Reflect velocity
+                        const nx = dx / distance;
+                        const ny = dy / distance;
+                        const dot = ball.vx * nx + ball.vy * ny;
+
+                        ball.vx = ball.vx - 2 * dot * nx;
+                        ball.vy = ball.vy - 2 * dot * ny;
+
+                        // Add randomness to prevent straight lines
+                        const speed = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
+                        const currentAngle = Math.atan2(ball.vy, ball.vx);
+                        const randomOffset = (Math.random() - 0.5) * 0.4;
+                        ball.vx = Math.cos(currentAngle + randomOffset) * speed;
+                        ball.vy = Math.sin(currentAngle + randomOffset) * speed;
+
+                        // Push ball back inside
+                        const pushDistance = circle.radius - ball.radius - 2;
+                        const pushAmount = distance - pushDistance;
+                        ball.x -= nx * pushAmount;
+                        ball.y -= ny * pushAmount;
+
+                        playSound(false);
+
+                        const hue = currentPalette[index % currentPalette.length];
+                        createRipple(ball.x, ball.y, hue);
+                    }
+                }
+            }
+
+            // HARD BOUNDARY: Never let ball escape outer circle
+            const outerCircle = allCircles[allCircles.length - 1];
+            const maxDistance = outerCircle.radius - ball.radius - 5;
+
+            if (distance > maxDistance) {
+                // Force ball back inside outer circle
+                const nx = dx / distance;
+                const ny = dy / distance;
+
+                ball.x = center.x + nx * maxDistance;
+                ball.y = center.y + ny * maxDistance;
+
+                // Bounce back
+                const dot = ball.vx * nx + ball.vy * ny;
+                ball.vx = ball.vx - 2 * dot * nx;
+                ball.vy = ball.vy - 2 * dot * ny;
+
+                // Add randomness
+                const speed = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
+                const currentAngle = Math.atan2(ball.vy, ball.vx);
+                const randomOffset = (Math.random() - 0.5) * 0.4;
+                ball.vx = Math.cos(currentAngle + randomOffset) * speed;
+                ball.vy = Math.sin(currentAngle + randomOffset) * speed;
+
+                ball.lastEscapedCircle = -1;
+                playSound(false);
+            }
+
+            // Trail
+            ball.trail.push({ x: ball.x, y: ball.y });
+            if (ball.trail.length > 40) ball.trail.shift();
+        }
+
+        // Update circles
+        function updateCircles() {
+            allCircles.forEach(circle => {
+                if (circle.active) circle.rotation += circle.rotationSpeed * timeScale;
+            });
+        }
+
+        // Update screen shake
+        function updateScreenShake() {
+            if (screenShake.intensity > 0) {
+                screenShake.x = (Math.random() - 0.5) * screenShake.intensity;
+                screenShake.y = (Math.random() - 0.5) * screenShake.intensity;
+                screenShake.intensity *= 0.9;
+                if (screenShake.intensity < 0.1) {
+                    screenShake.intensity = 0;
+                    screenShake.x = 0;
+                    screenShake.y = 0;
+                }
+            }
+        }
+
+        // Draw
+        function draw() {
+            ctx.save();
+            ctx.translate(screenShake.x, screenShake.y);
+
+            // Slower fade for longer, silkier trails
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+            ctx.fillRect(-50, -50, window.innerWidth + 100, window.innerHeight + 100);
+
+            // Draw particles - optimized
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life -= p.decay;
+                p.vx *= 0.98;
+                p.vy *= 0.98;
+
+                if (p.life > 0) {
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+                    ctx.fillStyle = `rgba(${p.r}, ${p.g}, ${p.b}, ${p.life})`;
+                    ctx.shadowBlur = 12;
+                    ctx.shadowColor = `rgb(${p.r}, ${p.g}, ${p.b})`;
+                    ctx.fill();
+                    ctx.shadowBlur = 0;
+                } else {
+                    particles.splice(i, 1);
+                }
+            }
+
+            // Draw ripples
+            for (let i = ripples.length - 1; i >= 0; i--) {
+                const r = ripples[i];
+                r.radius += r.speed;
+                r.alpha -= 0.02;
+
+                if (r.alpha > 0 && r.radius < r.maxRadius) {
+                    ctx.beginPath();
+                    ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
+                    ctx.strokeStyle = `rgba(${r.r}, ${r.g}, ${r.b}, ${r.alpha})`;
+                    ctx.lineWidth = 3;
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = `rgba(${r.r}, ${r.g}, ${r.b}, ${r.alpha})`;
+                    ctx.stroke();
+                    ctx.shadowBlur = 0;
+                } else {
+                    ripples.splice(i, 1);
+                }
+            }
+
+            // Draw circles
+            allCircles.forEach((circle, index) => {
+                if (!circle.active) return;
+
+                const baseHue = currentPalette[index % currentPalette.length];
+                const hue = (baseHue + Math.sin(Date.now() / 2000) * 20) % 360;
+                const rgb = hslToRgb(hue, 0.9, 0.58);
+                const color = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.85)`;
+
+                ctx.lineWidth = circle.lineWidth;
+                ctx.strokeStyle = color;
+                ctx.lineCap = 'round';
+
+                ctx.beginPath();
+                const startAngle = circle.rotation + circle.gapStart + circle.gapSize;
+                const endAngle = circle.rotation + circle.gapStart + Math.PI * 2;
+                ctx.arc(center.x, center.y, circle.radius, startAngle, endAngle);
+                ctx.shadowBlur = 22;
+                ctx.shadowColor = color;
+                ctx.stroke();
+                ctx.shadowBlur = 0;
+            });
+
+            // Draw trail
+            if (ball.trail.length > 1) {
+                for (let i = 0; i < ball.trail.length - 1; i++) {
+                    const progress = i / ball.trail.length;
+                    const alpha = progress * 0.5;
+
+                    const ballPaletteIndex = Math.floor((Date.now() / 3000) % currentPalette.length);
+                    const ballBaseHue = currentPalette[ballPaletteIndex];
+                    const trailHue = (ballBaseHue + (i / ball.trail.length) * 60) % 360;
+                    const trailRgb = hslToRgb(trailHue, 0.9, 0.6);
+
+                    ctx.beginPath();
+                    ctx.moveTo(ball.trail[i].x, ball.trail[i].y);
+                    ctx.lineTo(ball.trail[i + 1].x, ball.trail[i + 1].y);
+                    ctx.strokeStyle = `rgba(${trailRgb[0]}, ${trailRgb[1]}, ${trailRgb[2]}, ${alpha})`;
+                    ctx.lineWidth = ball.radius * 2 * progress;
+                    ctx.lineCap = 'round';
+                    ctx.stroke();
+                }
+            }
+
+            // Draw ball
+            const ballPaletteIndex = Math.floor((Date.now() / 3000) % currentPalette.length);
+            const ballBaseHue = currentPalette[ballPaletteIndex];
+            const ballHue = (ballBaseHue + Math.sin(Date.now() / 1000) * 30) % 360;
+            const ballRgb = hslToRgb(ballHue, 1, 0.65);
+            const ballColor = `rgb(${ballRgb[0]}, ${ballRgb[1]}, ${ballRgb[2]})`;
+
+            // Glow
+            const glowGradient = ctx.createRadialGradient(ball.x, ball.y, 0, ball.x, ball.y, ball.radius * 2.5);
+            glowGradient.addColorStop(0, `rgba(${ballRgb[0]}, ${ballRgb[1]}, ${ballRgb[2]}, 0.8)`);
+            glowGradient.addColorStop(0.5, `rgba(${ballRgb[0]}, ${ballRgb[1]}, ${ballRgb[2]}, 0.4)`);
+            glowGradient.addColorStop(1, `rgba(${ballRgb[0]}, ${ballRgb[1]}, ${ballRgb[2]}, 0)`);
+
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius * 2.5, 0, Math.PI * 2);
+            ctx.fillStyle = glowGradient;
+            ctx.fill();
+
+            // Ball
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+            ctx.fillStyle = ballColor;
+            ctx.shadowBlur = 30;
+            ctx.shadowColor = ballColor;
+            ctx.fill();
+            ctx.shadowBlur = 0;
+
+            // Shine
+            ctx.beginPath();
+            ctx.arc(ball.x - ball.radius / 3, ball.y - ball.radius / 3, ball.radius / 3, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+            ctx.fill();
+
+            ctx.restore();
+        }
+
+        // Animation loop
+        function animate() {
+            if (isStarted) {
+                updateBall();
+                updateCircles();
+                updateScreenShake();
+                draw();
+            }
+            requestAnimationFrame(animate);
+        }
+
+        // Start button
+        startBtn.addEventListener('click', () => {
+            initAudio();
+            requestWakeLock();
+            isStarted = true;
+            startBtn.classList.add('hidden');
+        });
+
+        // Start
+        animate();
+    </script>
+</body>
+</html>
